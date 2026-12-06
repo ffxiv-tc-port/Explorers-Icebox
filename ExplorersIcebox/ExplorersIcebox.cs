@@ -67,23 +67,18 @@ public sealed class ExplorersIcebox : IDalamudPlugin
     internal TaskManager taskManager;
 
     // Internal IPC's from other plugins
-    internal LifestreamIPC lifestream;
     internal NavmeshIPC navmesh;
     private StopAllIpc? stopAllIpc;
 
     public ExplorersIcebox(IDalamudPluginInterface pi)
     {
         P = this;
-        ECommonsMain.Init(pi, P, ECommons.Module.DalamudReflector, ECommons.Module.ObjectFunctions, Module.SplatoonAPI);
+        ECommonsMain.Init(pi, P, ECommons.Module.DalamudReflector, ECommons.Module.ObjectFunctions);
         // 幀時鐘排在本插件所有 Framework.Update 處理器之前：同一插件共用一個 try/catch，排前面的擲例外會連累後面的。
         AddonPressGuard.EnsureClock();
         Util.File_Migration.UpdateItemConfig();
 
-        PictoService.Initialize(pi);
-
         //IPC's that are used
-        taskManager = new();
-        lifestream = new();
         navmesh = new();
 
         // all the windows
@@ -154,7 +149,27 @@ public sealed class ExplorersIcebox : IDalamudPlugin
         Safe(AddonPressGuard.ForceTeardown);
         Safe(() => Svc.PluginInterface.UiBuilder.Draw -= windowSystem.Draw);
         ECommonsMain.Dispose();
-        PictoService.Dispose();
+        if (pictoInitialized)
+            Safe(PictoService.Dispose);
+    }
+
+    // Pictomancy 只有除錯分頁會畫：第一次打開那些分頁才初始化（編著色器、解析 VFX、訂 Framework.Update），平常載入不付這筆。
+    private static bool pictoInitialized;
+
+    /// <summary>除錯分頁要用 Pictomancy 前呼叫；只在框架執行緒。初始化擲例外時記一次 Error、之後不再試。</summary>
+    internal static void EnsurePicto()
+    {
+        if (pictoInitialized)
+            return;
+        pictoInitialized = true;
+        try
+        {
+            PictoService.Initialize(Svc.PluginInterface);
+        }
+        catch (Exception ex)
+        {
+            Svc.Log.Error(ex, "[Icebox] Pictomancy 初始化失敗，除錯分頁的繪圖不可用。");
+        }
     }
 
     private void OnCommand(string command, string args)

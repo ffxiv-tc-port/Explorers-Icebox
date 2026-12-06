@@ -236,17 +236,6 @@ namespace ExplorersIcebox.Scheduler.Tasks
             return false;
         }
 
-        internal static unsafe bool? WaitForSell()
-        {
-            if (GenericHelpers.TryGetAddonByName<AtkUnitBase>("MJIDisposeShopShipping", out var mjiShip))
-            {
-                if (!GenericHelpers.IsAddonReady(mjiShip))
-                    return true;
-            }
-
-            return false;
-        }
-
         internal static unsafe bool? LeaveNPC(List<Vector3> List)
         {
             var LastWP = List.Count - 1;

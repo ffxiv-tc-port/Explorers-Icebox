@@ -13,19 +13,6 @@ namespace ExplorersIcebox.Util;
 public class PlayerHelper
 {
     public static bool IsInZone(uint zoneID) => Svc.ClientState.TerritoryType == zoneID;
-    public static unsafe uint CurrentTerritory() => GameMain.Instance()->CurrentTerritoryTypeId;
-
-    public static bool IsBetweenAreas => Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
-
-    public static bool IsPlayerNotBusy()
-    {
-        return Player.Available
-               && Player.Object.CastActionId == 0
-               && !GenericHelpers.IsOccupied()
-               && !Player.IsJumping
-               && Player.Object.IsTargetable
-               && !Player.IsAnimationLocked;
-    }
 
     /// <summary>沒有 LocalPlayer（換區、過場）時回 <see cref="float.MaxValue"/>＝「還沒到」，不解參。</summary>
     public static unsafe float GetDistanceToPlayer(Vector3 v3) => Player.Available ? Vector3.Distance(v3, Player.GameObject->Position) : float.MaxValue;

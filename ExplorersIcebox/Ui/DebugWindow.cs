@@ -58,6 +58,8 @@ internal class DebugWindow : Window
 
         if (ImGui.BeginChild("DebugContent", new System.Numerics.Vector2(rightPanelWidth, childHeight), true))
         {
+            if (selectedDebugIndex is 8 or 9 or 10)
+                EnsurePicto();
             switch (selectedDebugIndex)
             {
                 case 0: PlayerInfoDebug.Draw(); break;
