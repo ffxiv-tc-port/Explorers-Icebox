@@ -25,6 +25,19 @@ internal class MainWindow : Window
 
     public void Dispose() { }
 
+    // 滑桿與數字框改值時只標記，放開（沒有任何控制項在操作）才存一次檔，拖動期間不每幀寫檔。
+    private bool saveDirty;
+
+    internal void FlushPendingSave()
+    {
+        if (!saveDirty)
+            return;
+        saveDirty = false;
+        C.Save();
+    }
+
+    public override void OnClose() => FlushPendingSave();
+
     private static void DrawStopButton()
     {
         if (ImGui.Button("停止"))
@@ -199,7 +212,7 @@ internal class MainWindow : Window
                 if (ImGui.InputInt("###RunMultipleAmount", ref RunAmount))
                 {
                     C.RunAmount = RunAmount;
-                    C.Save();
+                    saveDirty = true;
                 }
                 ImGui.SameLine();
         ImGui.Text("執行次數");
@@ -213,7 +226,7 @@ internal class MainWindow : Window
         if (ImGui.SliderInt("保留此數量的物品", ref MinItemKeep, 0, 999))
                 {
                     C.MinimumItemKeep = MinItemKeep;
-                    C.Save();
+                    saveDirty = true;
                 }
             }
             bool DisableButtons = IslandHelper.GoalLoopAmount > IslandHelper.MaxRouteLoops || IslandHelper.MaxRouteLoops == 0 || IslandHelper.GoalLoopAmount == 0;
@@ -307,7 +320,7 @@ internal class MainWindow : Window
                         if (ImGui.SliderInt($"###GatherAmount_{item.Key}", ref GatherAmount, 0, 999))
                         {
                             C.ItemGatherAmount[item.Key] = GatherAmount;
-                            C.Save();
+                            saveDirty = true;
                         }
                     }
 
@@ -324,6 +337,9 @@ internal class MainWindow : Window
         {
             DrawStopButton();
         }
+
+        if (saveDirty && !ImGui.IsAnyItemActive())
+            FlushPendingSave();
 
 #if DEBUG
         foreach (var item in IslandHelper.SellItems)

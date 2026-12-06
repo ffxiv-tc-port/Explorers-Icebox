@@ -126,6 +126,11 @@ public sealed class ExplorersIcebox : IDalamudPlugin
     private void Tick(object _)
     {
         stopAllIpc?.ProcessPending();
+        if (YamlConfig.PendingNotice is { } notice && Svc.ClientState.IsLoggedIn)
+        {
+            YamlConfig.PendingNotice = null;
+            Svc.Chat.PrintError(notice, Util.ChatNotice.Tag);
+        }
         if (Svc.Objects.LocalPlayer != null)
         {
             SchedulerMain.Tick();
@@ -143,6 +148,7 @@ public sealed class ExplorersIcebox : IDalamudPlugin
         // 自動化進行中被停用：先停自己送出的導航，不然角色會走完那條路徑。
         if (SchedulerMain.State != Enums.IceBoxState.Idle || taskManager.NumQueuedTasks > 0)
             Safe(() => SchedulerMain.DisablePlugin());
+        Safe(() => mainWindow.FlushPendingSave());
         Safe(() => stopAllIpc?.Dispose());
         Safe(() => Svc.Framework.Update -= Tick);
         Safe(AddonPressGuard.ForceTeardown);
