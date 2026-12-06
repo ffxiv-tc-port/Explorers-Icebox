@@ -1,4 +1,6 @@
 using Dalamud.Interface.Colors;
+using Dalamud.Interface.Utility;
+using ExplorersIcebox.Util.PathCreation;
 using Dalamud.Interface.Utility.Raii;
 using ECommons.ExcelServices;
 using ExplorersIcebox.Scheduler;
@@ -57,11 +59,87 @@ internal class MainWindow : Window
 
     private readonly List<string> modeSelect = ["地面經驗值", "飛行經驗值", "素材採集"];
     private int selectedModeIndex = C.ModeSelected;
-    private List<string> routeNames => EmbedRoutes.Routes.Keys.OrderBy(name => ExtractNumber(name)).ToList();
+    // 內嵌路線執行期不會變：排序（每條名稱跑一次正規表示式）只做一次。
+    private static List<string>? sortedRouteNames;
+    private static List<string> routeNames => sortedRouteNames ??= EmbedRoutes.Routes.Keys.OrderBy(name => ExtractNumber(name)).ToList();
+
+    // 物品表只依路線而定：換路線才重算，不每幀重建。
+    private string? cachedRouteKey;
+    private Dictionary<string, IslandHelper.ItemGathered> cachedRouteItems = new();
+
+    private static float Px(float x) => x * ImGui.GetFontSize() / 16;
+
+    // Window 會再乘一次 GlobalScale，所以這裡先除掉；要在 PreDraw 算（建構子沒有 ImGui context）。
+    public override void PreDraw()
+    {
+        var min = Px(300) / ImGuiHelpers.GlobalScale;
+        SizeConstraints = new() { MinimumSize = new Vector2(min, min), MaximumSize = new Vector2(2000, 2000) };
+        base.PreDraw();
+    }
+
+    private static Dictionary<string, IslandHelper.ItemGathered> BuildRouteItems(RouteClass.RouteUtil route)
+    {
+        Dictionary<string, IslandHelper.ItemGathered> routeItems = new();
+        Dictionary<string, HashSet<ItemData.GatheringNode>> itemNodeMap = new();
+
+        foreach (var wp in route.RouteWaypoints)
+        {
+            if (wp.TargetId != 0) // General check to make sure we're not looking for a null item
+            {
+                var Node = ItemData.IslandNodeInfo.Where(x => x.Nodes.Contains(wp.TargetId)).FirstOrDefault();
+                if (Node != null)
+                {
+                    foreach (var item in Node.ItemIds)
+                    {
+                        string itemName = ItemData.IslandItems[item].ItemName;
+                        if (!routeItems.ContainsKey(itemName))
+                        {
+                            routeItems[itemName] = new IslandHelper.ItemGathered()
+                            {
+                                Amount = 1,
+                                ItemId = item,
+                                GatherNodes = { Node.GatherName },
+                                IgnoreNode = false
+                            };
+                        }
+                        else
+                        {
+                            routeItems[itemName].Amount += 1;
+                            routeItems[itemName].GatherNodes.Add(Node.GatherName);
+                        }
+
+                        if (!itemNodeMap.ContainsKey(itemName))
+                            itemNodeMap[itemName] = new();
+
+                        itemNodeMap[itemName].Add(Node);
+                    }
+                }
+            }
+        }
+
+        foreach (var kvp in routeItems)
+        {
+            var itemName = kvp.Key;
+            var gathered = kvp.Value;
+
+            if (!itemNodeMap.TryGetValue(itemName, out var nodes)) continue;
+
+            if (nodes.Count <= 1)
+            {
+                gathered.IgnoreNode = false;
+            }
+            else
+            {
+                gathered.IgnoreNode = nodes.Count > 1 && nodes.All(n => n.ItemIds.Count > 1);
+            }
+        }
+
+        return routeItems;
+    }
 
     public override void Draw()
     {
-        ImGui.SetNextItemWidth(200);
+        ImGui.SetNextItemWidth(Px(200));
         if (ImGui.BeginCombo("選擇模式", modeSelect[selectedModeIndex]))
         {
             for (int i = 0; i < modeSelect.Count; i++)
@@ -85,19 +163,20 @@ internal class MainWindow : Window
 
         bool DisableSelection = selectedModeIndex < modeSelect.Count - 1;
 
-        int selectedRouteIndex = C.routeSelected;
+        var names = routeNames;
+        int selectedRouteIndex = Math.Clamp(C.routeSelected, 0, Math.Max(0, names.Count - 1));
 
-        if (selectedModeIndex == 2)
+        if (selectedModeIndex == 2 && names.Count > 0)
         {
             using (ImRaii.Disabled(DisableSelection))
             {
-                ImGui.SetNextItemWidth(200);
-        if (ImGui.BeginCombo("選擇路線", RouteNameLoc.Translate(routeNames[selectedRouteIndex])))
+                ImGui.SetNextItemWidth(Px(200));
+        if (ImGui.BeginCombo("選擇路線", RouteNameLoc.Translate(names[selectedRouteIndex])))
                 {
-                    for (int i = 0; i < routeNames.Count; i++)
+                    for (int i = 0; i < names.Count; i++)
                     {
                         bool isSelected = (i == selectedRouteIndex);
-                        if (ImGui.Selectable($"{RouteNameLoc.Translate(routeNames[i])}###route_{i}", isSelected))
+                        if (ImGui.Selectable($"{RouteNameLoc.Translate(names[i])}###route_{i}", isSelected))
                         {
                             selectedRouteIndex = i;
                             C.routeSelected = i;
@@ -119,66 +198,18 @@ internal class MainWindow : Window
         else if (selectedModeIndex == 1)
             selectedRouteIndex = 18;
 
-        var routeSelected = EmbedRoutes.Routes.Where(x => x.Key == routeNames[selectedRouteIndex]).FirstOrDefault();
+        var routeKey = selectedRouteIndex < names.Count ? names[selectedRouteIndex] : null;
 
-        if (EmbedRoutes.Routes.ContainsKey(routeSelected.Key))
+        if (routeKey != null && EmbedRoutes.Routes.TryGetValue(routeKey, out var routeValue))
         {
-            Dictionary<string, IslandHelper.ItemGathered> routeItems = new();
-            Dictionary<string, HashSet<ItemData.GatheringNode>> itemNodeMap = new();
-
-            IslandHelper.CurrentRoute = routeSelected;
-
-            foreach (var wp in routeSelected.Value.RouteWaypoints)
+            if (cachedRouteKey != routeKey)
             {
-                if (wp.TargetId != 0) // General check to make sure we're not looking for a null item
-                {
-                    var Node = ItemData.IslandNodeInfo.Where(x => x.Nodes.Contains(wp.TargetId)).FirstOrDefault();
-                    if (Node != null)
-                    {
-                        foreach (var item in Node.ItemIds)
-                        {
-                            string itemName = ItemData.IslandItems[item].ItemName;
-                            if (!routeItems.ContainsKey(itemName))
-                            {
-                                routeItems[itemName] = new IslandHelper.ItemGathered()
-                                {
-                                    Amount = 1,
-                                    ItemId = item,
-                                    GatherNodes = { Node.GatherName },
-                                    IgnoreNode = false
-                                };
-                            }
-                            else
-                            {
-                                routeItems[itemName].Amount += 1;
-                                routeItems[itemName].GatherNodes.Add(Node.GatherName);
-                            }
-
-                            if (!itemNodeMap.ContainsKey(itemName))
-                                itemNodeMap[itemName] = new();
-
-                            itemNodeMap[itemName].Add(Node);
-                        }
-                    }
-                }
+                cachedRouteItems = BuildRouteItems(routeValue);
+                cachedRouteKey = routeKey;
             }
+            var routeItems = cachedRouteItems;
 
-            foreach (var kvp in routeItems)
-            {
-                var itemName = kvp.Key;
-                var gathered = kvp.Value;
-
-                if (!itemNodeMap.TryGetValue(itemName, out var nodes)) continue;
-
-                if (nodes.Count <= 1)
-                {
-                    gathered.IgnoreNode = false;
-                }
-                else
-                {
-                    gathered.IgnoreNode = nodes.Count > 1 && nodes.All(n => n.ItemIds.Count > 1);
-                }
-            }
+            IslandHelper.CurrentRoute = new(routeKey, routeValue);
 
             bool SkipSell = C.SkipSell;
         if (ImGui.Checkbox("略過出售物品", ref SkipSell))
@@ -208,7 +239,7 @@ internal class MainWindow : Window
             {
                 ImGui.SameLine();
                 int RunAmount = C.RunAmount;
-                ImGui.SetNextItemWidth(100);
+                ImGui.SetNextItemWidth(Px(100));
                 if (ImGui.InputInt("###RunMultipleAmount", ref RunAmount))
                 {
                     C.RunAmount = RunAmount;
@@ -222,7 +253,7 @@ internal class MainWindow : Window
 
             using (ImRaii.Disabled(SkipSell))
             {
-                ImGui.SetNextItemWidth(100);
+                ImGui.SetNextItemWidth(Px(100));
         if (ImGui.SliderInt("保留此數量的物品", ref MinItemKeep, 0, 999))
                 {
                     C.MinimumItemKeep = MinItemKeep;
@@ -260,7 +291,9 @@ internal class MainWindow : Window
                 ImGui.Spacing();
             }
 
-            if (ImGui.BeginTable("Loop Info", 2, ImGuiTableFlags.SizingFixedFit))
+            // ImRaii.Table 不論成敗、表內擲不擲例外都會 EndTable。
+            using (var loopTable = ImRaii.Table("Loop Info", 2, ImGuiTableFlags.SizingFixedFit))
+            if (loopTable)
             {
         ImGui.TableSetupColumn("循環次數");
         ImGui.TableSetupColumn("最多可執行次數");
@@ -274,8 +307,6 @@ internal class MainWindow : Window
 
                 ImGui.TableNextColumn();
                 ImGui.Text($"{IslandHelper.MaxRouteLoops}");
-
-                ImGui.EndTable();
             }
 
             ImGui.Separator();
@@ -283,7 +314,8 @@ internal class MainWindow : Window
 
             IslandHelper.UpdateCounters(routeItems);
 
-        if (ImGui.BeginTable("已採集物品", 5, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Borders))
+            using (var itemTable = ImRaii.Table("已採集物品", 5, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Borders))
+            if (itemTable)
             {
             ImGui.TableSetupColumn("物品");
             ImGui.TableSetupColumn("每輪數量");
@@ -313,8 +345,8 @@ internal class MainWindow : Window
                     Utils.FancyCheckmark(item.Value.IgnoreNode);
 
                     ImGui.TableNextColumn();
-                    var GatherAmount = C.ItemGatherAmount[item.Key];
-                    ImGui.SetNextItemWidth(200);
+                    var GatherAmount = C.ItemGatherAmount.GetValueOrDefault(item.Key);
+                    ImGui.SetNextItemWidth(Px(200));
                     using (ImRaii.Disabled(RunMaxLoops))
                     {
                         if (ImGui.SliderInt($"###GatherAmount_{item.Key}", ref GatherAmount, 0, 999))
@@ -329,8 +361,6 @@ internal class MainWindow : Window
                         ImGui.Text($"{count}");
 
                 }
-
-                ImGui.EndTable();
             }
         }
         else

@@ -1,3 +1,5 @@
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
 using ExplorersIcebox.Ui.DebugWindowTabs;
 using System;
 using System.Collections.Generic;
@@ -24,6 +26,14 @@ internal class DebugWindow : Window
         P.windowSystem.RemoveWindow(this);
     }
 
+    // Window 會再乘一次 GlobalScale，所以這裡先除掉；要在 PreDraw 算（建構子沒有 ImGui context）。
+    public override void PreDraw()
+    {
+        var min = 100 * ImGui.GetFontSize() / 16 / ImGuiHelpers.GlobalScale;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(min, min) };
+        base.PreDraw();
+    }
+
     // variables that hold the "ref"s for ImGui
     private string addonName = "default";
     private string inputValue = "0"; // The uint value to be edited
@@ -34,29 +44,34 @@ internal class DebugWindow : Window
 
     public override void Draw()
     {
-        float spacing = 10f;
-        float leftPanelWidth = 200f;
+        var scale = ImGui.GetFontSize() / 16;
+        float spacing = 10f * scale;
+        float leftPanelWidth = 200f * scale;
         float rightPanelWidth = ImGui.GetContentRegionAvail().X - leftPanelWidth - spacing;
         float childHeight = ImGui.GetContentRegionAvail().Y;
 
-        if (ImGui.BeginChild("DebugSelector", new System.Numerics.Vector2(leftPanelWidth, childHeight), true))
+        // ImRaii.Child 不論 BeginChild 回什麼、分頁擲不擲例外都會 EndChild；手寫配對在子視窗被裁掉或例外時會少收一個。
+        using (var selector = ImRaii.Child("DebugSelector", new System.Numerics.Vector2(leftPanelWidth, childHeight), true))
         {
-            for (int i = 0; i < debugTypes.Length; i++)
+            if (selector)
             {
-                bool isSelected = (selectedDebugIndex == i);
-                string label = isSelected ? $"→ {debugTypes[i]}" : $"   {debugTypes[i]}"; // Add space for alignment
-
-                if (ImGui.Selectable(label, isSelected))
+                for (int i = 0; i < debugTypes.Length; i++)
                 {
-                    selectedDebugIndex = i;
+                    bool isSelected = (selectedDebugIndex == i);
+                    string label = isSelected ? $"→ {debugTypes[i]}" : $"   {debugTypes[i]}"; // Add space for alignment
+
+                    if (ImGui.Selectable(label, isSelected))
+                    {
+                        selectedDebugIndex = i;
+                    }
                 }
             }
-            ImGui.EndChild();
         }
 
         ImGui.SameLine(0, spacing);
 
-        if (ImGui.BeginChild("DebugContent", new System.Numerics.Vector2(rightPanelWidth, childHeight), true))
+        using var content = ImRaii.Child("DebugContent", new System.Numerics.Vector2(rightPanelWidth, childHeight), true);
+        if (content)
         {
             if (selectedDebugIndex is 8 or 9 or 10)
                 EnsurePicto();
@@ -75,8 +90,6 @@ internal class DebugWindow : Window
                 case 10: PictoTestDebug.Draw(); break;
                 default: ImGui.Text("未知的除錯檢視"); break;
             }
-
-            ImGui.EndChild();
         }
     }
 }

@@ -43,8 +43,27 @@ public class Utils
             }
         }
     }
-    internal static bool TryGetObjectByDataId(ulong dataId, out IGameObject? gameObject) => (gameObject = Svc.Objects.OrderBy(PlayerHelper.GetDistanceToPlayer).FirstOrDefault(x => x.DataId == dataId)) != null;
-    internal static bool TryGetObjectByGameObjectId(ulong gameObjectId, out IGameObject? gameObject) => (gameObject = Svc.Objects.OrderBy(PlayerHelper.GetDistanceToPlayer).FirstOrDefault(x => x.GameObjectId == gameObjectId)) != null;
+    /// <summary>同 DataId 取離玩家最近的一個（一次線性掃描，不排序整張物件表）。回傳的包裝只在本幀有效。</summary>
+    internal static bool TryGetObjectByDataId(ulong dataId, out IGameObject? gameObject)
+    {
+        gameObject = null;
+        var best = float.MaxValue;
+        foreach (var obj in Svc.Objects)
+        {
+            if (obj.DataId != dataId)
+                continue;
+            var distance = PlayerHelper.GetDistanceToPlayer(obj);
+            if (gameObject == null || distance < best)
+            {
+                gameObject = obj;
+                best = distance;
+            }
+        }
+        return gameObject != null;
+    }
+
+    /// <summary>GameObjectId 唯一，找到就回。回傳的包裝只在本幀有效。</summary>
+    internal static bool TryGetObjectByGameObjectId(ulong gameObjectId, out IGameObject? gameObject) => (gameObject = Svc.Objects.SearchById(gameObjectId)) != null;
     internal static unsafe void InteractWithObject(IGameObject? gameObject)
     {
         try

@@ -48,6 +48,11 @@ namespace ExplorersIcebox.Ui.DebugWindowTabs
                 G.Save();
             }
 
+            var routeCount = BaseRouteNames.Count;
+            if (routeCount == 0)
+                return;
+            SelectedRouteIndex = Math.Clamp(SelectedRouteIndex, 0, routeCount - 1);
+
             if (BaseRouteNames.Count > 0)
             {
                 ImGui.SameLine();
@@ -74,10 +79,10 @@ namespace ExplorersIcebox.Ui.DebugWindowTabs
                 ImGui.SameLine();
                 if (ImGui.Button("移除路線"))
                 {
-                    var Route = G.Routes.Where(x => x.Key == BaseRouteNames[SelectedRouteIndex]).FirstOrDefault();
-                    G.Routes.Remove(Route);
-                    SelectedRouteIndex -= 1;
+                    G.BaseRoutes.Remove(BaseRouteNames[SelectedRouteIndex]);
+                    SelectedRouteIndex = Math.Max(0, SelectedRouteIndex - 1);
                     G.Save();
+                    return;
                 }
             }
 

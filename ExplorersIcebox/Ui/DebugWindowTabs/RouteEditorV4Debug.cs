@@ -92,6 +92,12 @@ namespace ExplorersIcebox.Ui.DebugWindowTabs
                 G.Save();
             }
 
+            // 路線檔是空的（全新使用者）或剛刪掉最後一條：沒有可編輯的路線，索引夾回範圍內。
+            var routeCount = routeNames.Count;
+            if (routeCount == 0)
+                return;
+            SelectedRouteIndex = Math.Clamp(SelectedRouteIndex, 0, routeCount - 1);
+
             if (routeNames.Count > 0)
             {
                 ImGui.SameLine();
@@ -118,10 +124,10 @@ namespace ExplorersIcebox.Ui.DebugWindowTabs
                 ImGui.SameLine();
                 if (ImGui.Button("移除路線"))
                 {
-                    var Route = G.Routes.Where(x => x.Key == routeNames[SelectedRouteIndex]).FirstOrDefault();
-                    G.Routes.Remove(Route);
-                    SelectedRouteIndex -= 1;
+                    G.Routes.Remove(routeNames[SelectedRouteIndex]);
+                    SelectedRouteIndex = Math.Max(0, SelectedRouteIndex - 1);
                     G.Save();
+                    return;
                 }
             }
 
