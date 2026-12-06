@@ -49,7 +49,8 @@ internal sealed class StopAllIpc : IDisposable
             StopNow(label);
     }
 
-    private static void StopNow(string label)
+    /// <summary>只在框架執行緒呼叫。也給 <c>/icebox stop</c> 用。</summary>
+    internal static void StopNow(string label)
     {
         try
         {

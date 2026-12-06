@@ -1,15 +1,22 @@
 using Dalamud.Game.ClientState.Objects.Types;
 using ECommons.Automation;
+using ECommons.ExcelServices;
 using ECommons.Throttlers;
+using ExplorersIcebox.IPC;
 using ExplorersIcebox.Util;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using System.Collections.Generic;
+using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
 using Callback = ECommons.Automation.Callback;
 
 namespace ExplorersIcebox.Scheduler.Tasks
 {
     internal static class Task_SellItems
     {
+        /// <summary>和收購小員互動後多久內出現的 SelectString 才當成自己開的。</summary>
+        private const long ShopMenuWindowMs = 5000;
+        private static long lastShopInteractMs = long.MinValue / 2;
+
         public static void Enqueue()
         {
             var baseDict = EmbedRoutes.BaseRoutes["Base -> Shopkeep"];
@@ -47,7 +54,7 @@ namespace ExplorersIcebox.Scheduler.Tasks
                 {
                     if (EzThrottler.Throttle("Telling navmesh to move to spot"))
                     {
-                        P.navmesh.MoveTo(new List<Vector3>(List), false);
+                        P.navmesh.MoveOwn(new List<Vector3>(List), false);
                     }
                 }
             }
@@ -63,8 +70,18 @@ namespace ExplorersIcebox.Scheduler.Tasks
             }
             else if (GenericHelpers.TryGetAddonByName<AtkUnitBase>("SelectString", out var menu) && IsAddonReady(menu))
             {
+                // 只按自己剛和收購小員互動後開的那一扇；別的 SelectString 留給使用者或別的插件。
+                if (Environment.TickCount64 - lastShopInteractMs > ShopMenuWindowMs)
+                {
+                    if (EzThrottler.Throttle("Icebox-ForeignSelectString", 10000))
+                        Svc.Log.Information("[出售] 畫面上的 SelectString 不是剛和收購小員互動開的，不按。");
+                    return false;
+                }
+
                 if (EzThrottler.Throttle("Selecting Export Materials"))
                 {
+                    if (EzThrottler.Throttle("Icebox-ShopMenuEntries", 10000))
+                        Svc.Log.Information($"[出售] 收購小員選單：{string.Join(" | ", new SelectString(menu).Entries.Select(e => $"{e.Index}={e.Text}"))}；按第 0 項。");
                     // SelectString 選項按下即關;守衛擋下時照原本落到 return false,下一 tick 再來。
                     AddonPressGuard.TryFire("SelectString", menu, true, 0);
                 }
@@ -73,9 +90,12 @@ namespace ExplorersIcebox.Scheduler.Tasks
             {
                 IGameObject? gameObject = null;
                 Utils.TryGetObjectByDataId(dataId, out gameObject);
-                if (EzThrottler.Throttle($"Interacting w/ shop seller {dataId}"))
+                if (gameObject != null && EzThrottler.Throttle($"Interacting w/ shop seller {dataId}"))
                 {
+                    if (!YesAlreadyPause.TryPause("收購小員選單", "SelectString"))
+                        return false;
                     Utils.InteractWithObject(gameObject);
+                    lastShopInteractMs = Environment.TickCount64;
                 }
             }
 
@@ -116,9 +136,27 @@ namespace ExplorersIcebox.Scheduler.Tasks
             return false;
         }
 
+        /// <summary>賣一件。真的送出確認（或確認不必賣）才從待賣清單拿掉，逾時重排時只排剩下的。</summary>
         internal static unsafe bool? SellToNpc(int itemId, int sellAmount)
         {
-            var callback = ItemData.IslandItems[itemId].SellSlot;
+            if (!ItemData.IslandItems.TryGetValue(itemId, out var info) || info.SellSlot < 0)
+            {
+                Svc.Log.Information($"[出售] {itemId} 沒有從收納袋確認過的出售位置，不賣。");
+                IslandHelper.SellItems.Remove(itemId);
+                return true;
+            }
+
+            var callback = info.SellSlot;
+            var keep = IslandHelper.Run?.MinItemKeep ?? C.MinimumItemKeep;
+            if (!PlayerHelper.GetItemCount(itemId, out var have))
+                return false;
+            var amount = Math.Min(sellAmount, have - keep);
+            if (amount <= 0)
+            {
+                Svc.Log.Information($"[出售] {itemId} 存貨 {have} 已不超過保留數 {keep}，不賣。");
+                IslandHelper.SellItems.Remove(itemId);
+                return true;
+            }
 
             // 🔴 就緒閘門(ShippingDialogReady):TryGetAddonByName 只判指標非 0,擋不住「窗剛建立、還沒載完」的那幾幀;
             //    這扇確認窗是上一 tick 才被建立的,守衛對這個全新位址沒有紀錄,節流的 key 每件商品不同也首次必放行。
@@ -135,9 +173,15 @@ namespace ExplorersIcebox.Scheduler.Tasks
                 if (AddonPressGuard.IsPressBlocked("MJIDisposeShopShipping", mjiShip))
                     return false;
 
-                if (EzThrottler.Throttle($"Selling {itemId} | Amount: {sellAmount}"))
-                    AddonPressGuard.TryFire("MJIDisposeShopShipping", mjiShip, true, 11, sellAmount);
+                if (EzThrottler.Throttle($"Selling {itemId} | Amount: {amount}"))
+                {
+                    LogShippingDialog(mjiShip, itemId, callback, amount);
+                    if (!AddonPressGuard.TryFire("MJIDisposeShopShipping", mjiShip, true, 11, amount))
+                        return false;
+                    Svc.Log.Information($"[出售] 已送出確認：{itemId} 槽位 {callback}、數量 {amount}。");
+                }
 
+                IslandHelper.SellItems.Remove(itemId);
                 return true;
             }
             // 同一道就緒閘門(與 LeaveNPC 對同一扇 MJIDisposeShop 的判法一致);就緒與否兩條路都落到最後那個 return false。
@@ -151,6 +195,25 @@ namespace ExplorersIcebox.Scheduler.Tasks
             }
 
             return false;
+        }
+
+        /// <summary>診斷：確認窗裡有沒有預期的品名。只記錄、不擋（台服這扇窗的節點沒有實機資料）。</summary>
+        private static unsafe void LogShippingDialog(AtkUnitBase* addon, int itemId, int slot, int amount)
+        {
+            var expected = ExcelItemHelper.GetName((uint)itemId);
+            List<string> texts = [];
+            for (var i = 0; i < addon->UldManager.NodeListCount && texts.Count < 12; i++)
+            {
+                var node = addon->UldManager.NodeList[i];
+                if (node == null || node->Type != NodeType.Text)
+                    continue;
+                var text = GenericHelpers.ReadSeString(&((AtkTextNode*)node)->NodeText).GetText();
+                if (!string.IsNullOrWhiteSpace(text))
+                    texts.Add(text);
+            }
+
+            var match = !string.IsNullOrEmpty(expected) && texts.Any(t => t.Contains(expected, StringComparison.Ordinal));
+            Svc.Log.Information($"[出售] 確認窗：預期 {expected}（{itemId}）槽位 {slot}、數量 {amount}；窗內找到品名＝{match}；文字：{string.Join(" | ", texts)}");
         }
 
         /// <summary>
@@ -209,7 +272,7 @@ namespace ExplorersIcebox.Scheduler.Tasks
 
                 if (EzThrottler.Throttle("Telling navmesh to move to spot"))
                 {
-                    P.navmesh.MoveTo(new List<Vector3>(reverseWp), false);
+                    P.navmesh.MoveOwn(new List<Vector3>(reverseWp), false);
                 }
                 return false;
             }

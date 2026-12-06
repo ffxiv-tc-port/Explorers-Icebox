@@ -75,6 +75,8 @@ public sealed class ExplorersIcebox : IDalamudPlugin
     {
         P = this;
         ECommonsMain.Init(pi, P, ECommons.Module.DalamudReflector, ECommons.Module.ObjectFunctions, Module.SplatoonAPI);
+        // 幀時鐘排在本插件所有 Framework.Update 處理器之前：同一插件共用一個 try/catch，排前面的擲例外會連累後面的。
+        AddonPressGuard.EnsureClock();
         Util.File_Migration.UpdateItemConfig();
 
         PictoService.Initialize(pi);
@@ -104,6 +106,7 @@ public sealed class ExplorersIcebox : IDalamudPlugin
             Open plugin interface
             /icebox - alias for /explorersicebox
             /explorersicebox s|settings - Opens the workshop menu
+            /icebox stop - 停止無人島自動化
             """);
         EzCmd.Add("/icebox", OnCommand);
 
@@ -111,10 +114,6 @@ public sealed class ExplorersIcebox : IDalamudPlugin
 
         Init();
 
-        // 🔴 一定要在 Svc.Framework.Update += Tick 之前：同一個外掛內部的 Framework.Update 是
-        // 單一 try/catch 包住整條多播委派，排在前面的處理常式擲例外時，後面所有的那個 tick 都不會被呼叫。
-        // 守衛的逃生口靠這個時鐘計時，時鐘停住＝逃生口永不到期＝任務卡到 20 秒逾時清整條佇列。
-        AddonPressGuard.EnsureClock();
         Svc.Framework.Update += Tick;
         stopAllIpc = new();
     }
@@ -141,6 +140,9 @@ public sealed class ExplorersIcebox : IDalamudPlugin
 
     public void Dispose()
     {
+        // 自動化進行中被停用：先停自己送出的導航，不然角色會走完那條路徑。
+        if (SchedulerMain.State != Enums.IceBoxState.Idle || taskManager.NumQueuedTasks > 0)
+            Safe(() => SchedulerMain.DisablePlugin());
         Safe(() => stopAllIpc?.Dispose());
         Safe(() => Svc.Framework.Update -= Tick);
         Safe(AddonPressGuard.ForceTeardown);
@@ -158,6 +160,11 @@ public sealed class ExplorersIcebox : IDalamudPlugin
         else if (args.EqualsIgnoreCaseAny("s", "settings"))
         {
             
+        }
+        else if (args.EqualsIgnoreCaseAny("stop"))
+        {
+            StopAllIpc.StopNow("指令 /icebox stop");
+            Svc.Chat.Print("無人島自動化已停止（原本就沒在跑則不動作）。", Util.ChatNotice.Tag);
         }
         else
         {

@@ -1,3 +1,5 @@
+using Dalamud.Plugin.Ipc;
+using Dalamud.Plugin.Ipc.Exceptions;
 using ECommons.EzIpcManager;
 using ExplorersIcebox.Util;
 using System;
@@ -39,4 +41,62 @@ public class NavmeshIPC
 
     [EzIPC("Query.Mesh.%m")] public readonly Func<Vector3, float, float, Vector3?> NearestPoint;
     [EzIPC("Query.Mesh.%m")] public readonly Func<Vector3, bool, float, Vector3?> PointOnFloor;
+
+    // 帶擁有者端點：送／停都只認自己送的那條。擲 IpcError（舊版 vnavmesh、未就緒）就退回舊端點，30 秒內不再試。
+    private const string Owner = "ExplorersIcebox";
+    private const long OwnedRetryMs = 30_000;
+    private ICallGateSubscriber<List<Vector3>, bool, string, object> moveToOwned;
+    private ICallGateSubscriber<string, bool> stopIfOwner;
+    private long ownedRetryAt;
+    private bool lastSendOwned;
+
+    /// <summary>自動化送路徑一律走這支（帶擁有者優先）。只在框架執行緒呼叫。</summary>
+    public void MoveOwn(List<Vector3> waypoints, bool fly)
+    {
+        if (Environment.TickCount64 >= ownedRetryAt)
+        {
+            try
+            {
+                moveToOwned ??= Svc.PluginInterface.GetIpcSubscriber<List<Vector3>, bool, string, object>("vnavmesh.Path.MoveToOwned");
+                moveToOwned.InvokeAction(waypoints, fly, Owner);
+                lastSendOwned = true;
+                return;
+            }
+            catch (IpcError ex)
+            {
+                OwnedFailed("Path.MoveToOwned", ex);
+            }
+        }
+
+        lastSendOwned = false;
+        MoveTo(waypoints, fly);
+    }
+
+    /// <summary>停自己送的路徑；上一筆是舊端點送的（沒有擁有者）就照舊全停。</summary>
+    public void StopOwn()
+    {
+        if (lastSendOwned && Environment.TickCount64 >= ownedRetryAt)
+        {
+            try
+            {
+                stopIfOwner ??= Svc.PluginInterface.GetIpcSubscriber<string, bool>("vnavmesh.Path.StopIfOwner");
+                var stopped = stopIfOwner.InvokeFunc(Owner);
+                Svc.Log.Debug($"[Icebox] Path.StopIfOwner：{(stopped ? "已停自己的路徑" : "沒有自己的路徑，不動")}");
+                return;
+            }
+            catch (IpcError ex)
+            {
+                OwnedFailed("Path.StopIfOwner", ex);
+            }
+        }
+
+        if (Installed && IsRunning())
+            Stop();
+    }
+
+    private void OwnedFailed(string endpoint, IpcError ex)
+    {
+        ownedRetryAt = Environment.TickCount64 + OwnedRetryMs;
+        Svc.Log.Information($"[Icebox] vnavmesh {endpoint} 用不了（{ex.GetType().Name}），退回不帶擁有者的舊端點（停止時會停掉任何正在走的路徑）。");
+    }
 }

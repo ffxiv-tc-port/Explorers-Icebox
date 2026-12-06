@@ -27,7 +27,8 @@ public class PlayerHelper
                && !Player.IsAnimationLocked;
     }
 
-    public static unsafe float GetDistanceToPlayer(Vector3 v3) => Vector3.Distance(v3, Player.GameObject->Position);
+    /// <summary>沒有 LocalPlayer（換區、過場）時回 <see cref="float.MaxValue"/>＝「還沒到」，不解參。</summary>
+    public static unsafe float GetDistanceToPlayer(Vector3 v3) => Player.Available ? Vector3.Distance(v3, Player.GameObject->Position) : float.MaxValue;
     public static unsafe float GetDistanceToPlayer(IGameObject gameObject) => GetDistanceToPlayer(gameObject.Position);
 
     public static unsafe bool GetItemCount(int itemID, out int count, bool includeHq = true, bool includeNq = true)

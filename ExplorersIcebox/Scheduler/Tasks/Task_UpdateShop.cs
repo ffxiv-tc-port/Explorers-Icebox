@@ -46,6 +46,12 @@ namespace ExplorersIcebox.Scheduler.Tasks
             if (GenericHelpers.TryGetAddonByName<AtkUnitBase>("MJIPouch", out var mjiPouch) && GenericHelpers.IsAddonReady(mjiPouch))
             {
                 IslandHelper.UpdateShopCallback();
+                // 出售位置更新完才進出售：開收納袋逾時（佇列被清）時狀態留在 CheckSell，不會拿舊位置去賣。
+                if (SchedulerMain.State == Enums.IceBoxState.CheckSell)
+                {
+                    SchedulerMain.State = IslandHelper.SellItems.Count > 0 ? Enums.IceBoxState.SellToNpc : Enums.IceBoxState.RunRoute;
+                    Svc.Log.Information($"[Icebox] 出售位置已更新，狀態改為 {SchedulerMain.State}。");
+                }
                 return true;
             }
 
@@ -66,9 +72,12 @@ namespace ExplorersIcebox.Scheduler.Tasks
                 {
                     return true;
                 }
+
+                return false;
             }
 
-            return false;
+            // 收納袋已經不在清單裡＝已經關了。
+            return true;
         }
     }
 }

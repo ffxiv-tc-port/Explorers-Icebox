@@ -16,10 +16,31 @@ public static class IslandHelper
     public static int LoopCounter = 0;
     /// <summary>這一輪路線已跑完的圈數；任務逾時清掉佇列後重排時只排剩下的圈。開始、停止、每輪結束時歸零。</summary>
     public static int RouteLapsDone = 0;
+    /// <summary>這一輪走路卡住的次數（<see cref="StuckWatch"/>）；開始時歸零。</summary>
+    public static int StuckCount = 0;
+    /// <summary>目前這一圈：互動採集過的點、找不到或不能採的點（診斷用，每圈結束記一行後歸零）。</summary>
+    public static int LapGathered = 0, LapMissing = 0;
+    /// <summary>主視窗目前選的路線（每幀由主視窗寫入，只給畫面與「開始」那一刻抄錄用）。</summary>
     public static KeyValuePair<string, RouteClass.RouteUtil> CurrentRoute;
+    /// <summary>這一輪的執行參數；null＝沒有從「開始」進來。</summary>
+    public static RunParams? Run;
     public static Dictionary<int, int> SellItems = new();
 
     public static Vector3 BaseStart = new Vector3(-268, 40, 226);
+
+    /// <summary>按「開始」那一刻抄下的執行參數；排程器與各工作只讀這一份，執行中改主視窗的設定不影響這一輪。</summary>
+    public sealed record RunParams(string RouteKey, RouteClass.RouteUtil Route, int GoalLoops, int MaxLoops,
+                                   bool RunMaxLoops, bool RunMultiple, int RunAmount, bool SkipSell, int MinItemKeep)
+    {
+        public int TotalLoops => RunMaxLoops ? MaxLoops : GoalLoops;
+
+        internal static RunParams Capture() => new(CurrentRoute.Key, CurrentRoute.Value, GoalLoopAmount, MaxRouteLoops,
+                                                    C.RunMaxLoops, C.RunMultiple, C.RunAmount, C.SkipSell, C.MinimumItemKeep);
+
+        internal string Describe()
+            => $"路線 {RouteKey}、目標 {GoalLoops} 圈／最多 {MaxLoops} 圈（{(RunMaxLoops ? "跑最多" : "跑目標")}）、"
+             + $"重複 {(RunMultiple ? RunAmount.ToString() : "否")}、略過出售 {SkipSell}、保留 {MinItemKeep}";
+    }
 
     public class ItemGathered
     {
@@ -65,10 +86,9 @@ public static class IslandHelper
         return (amountWanted + loopAmountGathered - 1) / loopAmountGathered;
     }
 
-    public static int SellAmount(int loopAmount, int amountGathered, int itemId)
+    public static int SellAmount(int loopAmount, int amountGathered, int itemId, int keepAmount)
     {
         const int itemCap = 999;
-        int keepAmount = C.MinimumItemKeep;
         int itemSell = 0;
 
         if (PlayerHelper.GetItemCount(itemId, out int currentCount))
@@ -89,12 +109,13 @@ public static class IslandHelper
         return itemSell;
     }
 
-    public static void UpdateNumbers()
+    /// <summary>依路線重建 <see cref="RouteItems"/>／<see cref="ItemNodeMap"/>（出售檢查用）。不動圈數欄位：那兩個由主視窗每幀重算。</summary>
+    public static void UpdateNumbers(RouteClass.RouteUtil route)
     {
         RouteItems.Clear();
         ItemNodeMap.Clear();
 
-        foreach (var wp in CurrentRoute.Value.RouteWaypoints)
+        foreach (var wp in route.RouteWaypoints)
         {
             if (wp.TargetId != 0)
             {
@@ -147,22 +168,6 @@ public static class IslandHelper
                 gathered.IgnoreNode = nodes.Count > 1 && nodes.All(n => n.ItemIds.Count > 1);
             }
         }
-
-        foreach (var kvp in RouteItems)
-        {
-            var itemName = kvp.Key;
-            var gathered = kvp.Value;
-
-            if (gathered.IgnoreNode)
-                continue;
-            else
-            {
-                var AmountWanted = C.ItemGatherAmount[itemName];
-
-                GoalLoopAmount = Math.Max(GoalLoopAmount, MinimumLoopCalc(AmountWanted, gathered.Amount)); // 200 Loops
-                MaxRouteLoops = Math.Min(MaxRouteLoops, IslandLoopCalc(gathered.Amount)); // 65
-            }
-        }
     }
 
     public static void UpdateCounters(Dictionary<string, ItemGathered> routeItems)
@@ -179,7 +184,7 @@ public static class IslandHelper
                 continue;
             else
             {
-                var AmountWanted = C.ItemGatherAmount[itemName];
+                var AmountWanted = C.ItemGatherAmount.GetValueOrDefault(itemName);
 
                 GoalLoopAmount = Math.Max(GoalLoopAmount, MinimumLoopCalc(AmountWanted, gathered.Amount));
                 MaxRouteLoops = Math.Min(MaxRouteLoops, IslandLoopCalc(gathered.Amount));
@@ -187,6 +192,7 @@ public static class IslandHelper
         }
     }
 
+    /// <summary>從收納袋可見的節點推出售位置；看不到的物品位置記 -1，並從待賣清單拿掉（不拿 0 或舊位置去賣）。</summary>
     public static void UpdateShopCallback()
     {
         PluginLog.Debug("- - - Starting to update callbacks - - - ");
@@ -201,9 +207,17 @@ public static class IslandHelper
             }
             else
             {
-                item.Value.SellSlot = 0;
-                PluginLog.Debug($"No value was found for {item.Key}, setting to 0");
+                item.Value.SellSlot = -1;
+                PluginLog.Debug($"No value was found for {item.Key}, setting to -1");
             }
         }
+
+        var missing = SellItems.Keys.Where(id => !ItemData.IslandItems.TryGetValue(id, out var info) || info.SellSlot < 0).ToList();
+        foreach (var id in missing)
+            SellItems.Remove(id);
+        Svc.Log.Information($"[Icebox] 收納袋可見物品節點 {callback} 個；要賣的 {SellItems.Count + missing.Count} 種裡找不到位置的 {missing.Count} 種"
+                            + (missing.Count > 0 ? $"（{string.Join("、", missing)}）" : "") + "。");
+        if (missing.Count > 0)
+            ChatNotice.Tell($"收納袋裡找不到 {missing.Count} 種要賣的物品的位置，這幾種這一輪不賣（避免賣錯）。");
     }
 }

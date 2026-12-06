@@ -24,9 +24,15 @@ namespace ExplorersIcebox.Scheduler.Tasks
 
             if (PlayerHelper.GetDistanceToPlayer(lastWP) < 0.5f)
             {
+                StuckWatch.Reset();
                 return true;
             }
-            else if (!P.navmesh.IsRunning())
+            else if (P.navmesh.IsRunning())
+            {
+                if (StuckWatch.Check())
+                    return StuckWatch.OnStuck("營地→採集區");
+            }
+            else
             {
                 if (fly)
                 {
@@ -43,7 +49,7 @@ namespace ExplorersIcebox.Scheduler.Tasks
                     else // Player is on a mount, initiating the flying moveto
                     {
                         if (EzThrottler.Throttle("MoveToQueue_FlyMode"))
-                            P.navmesh.MoveTo(new List<Vector3>(BaseWPList), fly);
+                            P.navmesh.MoveOwn(new List<Vector3>(BaseWPList), fly);
                     }
                 }
                 else
@@ -65,7 +71,7 @@ namespace ExplorersIcebox.Scheduler.Tasks
                         Svc.Log.Debug("Telling Navmesh to move through the list");
                         Svc.Log.Debug($"List Count: {BaseWPList.Count}");
                         Svc.Log.Debug($"Fly: {fly}");
-                        P.navmesh.MoveTo(new List<Vector3>(BaseWPList), fly);
+                        P.navmesh.MoveOwn(new List<Vector3>(BaseWPList), fly);
                     }
                 }
             }

@@ -1,3 +1,4 @@
+using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using ECommons.ExcelServices;
 using ExplorersIcebox.Scheduler;
@@ -23,6 +24,14 @@ internal class MainWindow : Window
     }
 
     public void Dispose() { }
+
+    private static void DrawStopButton()
+    {
+        if (ImGui.Button("停止"))
+        {
+            SchedulerMain.DisablePlugin();
+        }
+    }
 
     private static int ExtractNumber(string input)
     {
@@ -209,21 +218,27 @@ internal class MainWindow : Window
             }
             bool DisableButtons = IslandHelper.GoalLoopAmount > IslandHelper.MaxRouteLoops || IslandHelper.MaxRouteLoops == 0 || IslandHelper.GoalLoopAmount == 0;
 
-            using (ImRaii.Disabled(DisableButtons))
+            var placeBlock = SchedulerMain.PlaceBlockReason();
+
+            using (ImRaii.Disabled(DisableButtons || placeBlock != null))
             {
         if (ImGui.Button("開始"))
                 {
                     SchedulerMain.EnablePlugin();
                 }
-
-                ImGui.SameLine();
-        if (ImGui.Button("停止"))
-                {
-                    SchedulerMain.DisablePlugin();
-                }
             }
 
-            if (DisableButtons)
+            // 停止鈕永遠可按（不受「能不能開始」影響）。
+            ImGui.SameLine();
+            DrawStopButton();
+
+            if (placeBlock != null)
+            {
+                ImGui.SameLine();
+                ImGui.AlignTextToFramePadding();
+                ImGuiEx.Text(ImGuiColors.DalamudGrey, $"{placeBlock}，不能開始");
+            }
+            else if (DisableButtons)
             {
                 ImGui.SameLine();
                 ImGui.AlignTextToFramePadding();
@@ -304,6 +319,10 @@ internal class MainWindow : Window
 
                 ImGui.EndTable();
             }
+        }
+        else
+        {
+            DrawStopButton();
         }
 
 #if DEBUG
