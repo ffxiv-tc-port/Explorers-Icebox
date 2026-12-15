@@ -12,17 +12,20 @@ namespace ExplorersIcebox.Scheduler.Tasks
             P.taskManager.Enqueue(() => SellCheck(), "Checking if need to sell to vendor");
         }
 
+        /// <summary>算這一輪要賣什麼。要賣時狀態留在 CheckSell，等收納袋的出售位置更新完才切到 SellToNpc（見 <see cref="Task_UpdateShop"/>）。</summary>
         internal static bool? SellCheck()
         {
             Svc.Log.Information("Starting Sell Check");
             IslandHelper.SellItems.Clear();
             SellToShop = false;
-            int LoopCount = Math.Min(IslandHelper.GoalLoopAmount, IslandHelper.MaxRouteLoops);
-            if (C.RunMaxLoops)
-                LoopCount = IslandHelper.MaxRouteLoops;
+            var run = IslandHelper.Run;
+            if (run == null)
+                return null;
 
+            int LoopCount = run.RunMaxLoops ? run.MaxLoops : Math.Min(run.GoalLoops, run.MaxLoops);
+            LoopCount = Math.Max(0, LoopCount - IslandHelper.RouteLapsDone);
 
-            IslandHelper.UpdateNumbers();
+            IslandHelper.UpdateNumbers(run.Route);
             foreach (var item in IslandHelper.RouteItems)
             {
                 if (item.Value.IgnoreNode == true)
@@ -30,11 +33,10 @@ namespace ExplorersIcebox.Scheduler.Tasks
                 if (ItemData.AlwaysIgnoreSell.Contains(item.Value.ItemId))
                     continue;
 
-                string itemName = item.Key;
-                int gatherAmount = IslandHelper.RouteItems[itemName].Amount;
+                int gatherAmount = item.Value.Amount;
                 int itemId = item.Value.ItemId;
 
-                int ItemSell = IslandHelper.SellAmount(LoopCount, gatherAmount, itemId);
+                int ItemSell = IslandHelper.SellAmount(LoopCount, gatherAmount, itemId, run.MinItemKeep);
                 if (ItemSell > 0)
                 {
                     IslandHelper.SellItems.Add(itemId, ItemSell);
@@ -42,27 +44,17 @@ namespace ExplorersIcebox.Scheduler.Tasks
                 }
             }
 
-            if (C.SkipSell || !SellToShop)
+            if (run.SkipSell || !SellToShop)
             {
-                Svc.Log.Debug($"Skip Sell Enabled? {C.SkipSell}");
+                Svc.Log.Debug($"Skip Sell Enabled? {run.SkipSell}");
                 Svc.Log.Debug($"Sell to Shop? {SellToShop}");
                 Svc.Log.Debug($"Changing state to run route");
+                IslandHelper.SellItems.Clear();
                 SchedulerMain.State = Enums.IceBoxState.RunRoute;
-            }
-            else if (SellToShop)
-            {
-                Svc.Log.Debug($"Items were found to be sold, swapping to NPC Sell");
-                SchedulerMain.State = Enums.IceBoxState.SellToNpc;
-            }
-            else if (C.DryTest)
-            {
-                Svc.Log.Debug("Dry test was enabled, switching back to idle mode");
-                SchedulerMain.State = Enums.IceBoxState.Idle;
             }
             else
             {
-                Svc.Log.Debug("this shouldn't of happen. Swapping to idle");
-                SchedulerMain.State = Enums.IceBoxState.Idle;
+                Svc.Log.Information($"[Icebox] 這一輪要賣 {IslandHelper.SellItems.Count} 種（{string.Join("、", IslandHelper.SellItems.Select(x => $"{x.Key}×{x.Value}"))}），先開收納袋更新出售位置。");
             }
 
             Svc.Log.Information($"Sell check is complete. State is: {SchedulerMain.State}");

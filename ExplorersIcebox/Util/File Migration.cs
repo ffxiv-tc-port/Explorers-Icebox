@@ -10,6 +10,7 @@ namespace ExplorersIcebox.Util
     {
         public static void UpdateItemConfig()
         {
+            C.FillMissing();
             if (C.CurrentConfigVersion < 4)
             {
                 Svc.Log.Debug("[Config Migration !!] Previous config was below version 4. Updating the config w/ new variables");

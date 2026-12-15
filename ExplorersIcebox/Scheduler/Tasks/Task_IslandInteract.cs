@@ -58,7 +58,7 @@ namespace ExplorersIcebox.Scheduler.Tasks
                     else // Player is on a mount, initiating the flying moveto
                     {
                         if (EzThrottler.Throttle("MoveToQueue_FlyMode"))
-                            P.navmesh.MoveTo(new List<Vector3>(List), fly);
+                            P.navmesh.MoveOwn(new List<Vector3>(List), fly);
                     }
                 }
                 else
@@ -83,7 +83,7 @@ namespace ExplorersIcebox.Scheduler.Tasks
                     if (EzThrottler.Throttle($"MoveToQueue_Ground_{List[0]}"))
                     {
                         Svc.Log.Debug("Telling Navmesh to move through the list");
-                        P.navmesh.MoveTo(new List<Vector3>(List), fly);
+                        P.navmesh.MoveOwn(new List<Vector3>(List), fly);
                     }
                 }
             }
@@ -99,9 +99,13 @@ namespace ExplorersIcebox.Scheduler.Tasks
 
             if (P.navmesh.IsRunning() == false)
             {
+                StuckWatch.Reset();
                 return true;
             }
-            
+
+            if (StuckWatch.Check())
+                return StuckWatch.OnStuck("採集路線");
+
             return false;
         }
 
@@ -139,6 +143,8 @@ namespace ExplorersIcebox.Scheduler.Tasks
             return false;
         }
 
+        private static ulong lastInteractedId;
+
         internal static bool? GatherInteract(ulong gameObjectId)
         {
             // Actual interaction itself
@@ -150,6 +156,11 @@ namespace ExplorersIcebox.Scheduler.Tasks
             if (gameObject == null || !gameObject.IsTargetable)
             {
                 // no object was found, exiting code and continuing route
+                if (lastInteractedId == gameObjectId)
+                    IslandHelper.LapGathered++;
+                else
+                    IslandHelper.LapMissing++;
+                lastInteractedId = 0;
                 return true;
             }
             else if (!Svc.Condition[ConditionFlag.OccupiedInQuestEvent])
@@ -157,6 +168,7 @@ namespace ExplorersIcebox.Scheduler.Tasks
                 if (EzThrottler.Throttle("Interacting with Island Object"))
                 {
                     Utils.InteractWithObject(gameObject);
+                    lastInteractedId = gameObjectId;
                 }
             }
 

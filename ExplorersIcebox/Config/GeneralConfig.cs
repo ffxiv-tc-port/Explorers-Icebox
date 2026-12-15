@@ -72,6 +72,14 @@ public class GeneralConfig : IYamlConfig
         { "Popoto Seed", 0}
     };
 
+    /// <summary>載入時呼叫一次：檔案明寫 null 的清單、超出範圍的模式改回預設；之後一律當作合法。</summary>
+    public void FillMissing()
+    {
+        ItemGatherAmount ??= new GeneralConfig().ItemGatherAmount;
+        if (ModeSelected is < 0 or > 2)
+            ModeSelected = 0;
+    }
+
     // Debug Stuff
     public uint PictoCircleColor { get; set; } = 0;
     public uint PictoLineColor { get; set; } = 0;
